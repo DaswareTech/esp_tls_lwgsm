@@ -17,16 +17,14 @@
 #include <http_parser.h>
 #include "esp_tls.h"
 #include "esp_tls_error_capture_internal.h"
+#include "esp_tls_transport.h"
 #include <errno.h>
 
 #if CONFIG_ESP_TLS_USING_LWGSM
 #include "esp_lwgsm.h"
-static const char *TAG = "esp_tls_lwgsm";
 #endif
 
-#if CONFIG_ESP_TLS_USING_LWIP
-static const char *TAG = "esp_tls_lwip";
-#endif
+static const char *TAG = "esp_tls";
 
 #ifdef CONFIG_ESP_TLS_USING_MBEDTLS
 #include "esp_tls_mbedtls.h"
@@ -92,7 +90,12 @@ static esp_err_t esp_tls_handshake(esp_tls_t *tls, const esp_tls_cfg_t *cfg)
 
 static ssize_t tcp_read(esp_tls_t *tls, char *data, size_t datalen)
 {
-#if CONFIG_ESP_TLS_USING_LWGSM
+#if CONFIG_ESP_TLS_DUAL_STACK
+    if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+        return esp_lwgsm_recv(tls->sockfd, data, datalen, 0);
+    }
+    return recv(tls->sockfd, data, datalen, 0);
+#elif CONFIG_ESP_TLS_USING_LWGSM
     return esp_lwgsm_recv(tls->sockfd, data, datalen, 0);
 #else
     return recv(tls->sockfd, data, datalen, 0);
@@ -101,7 +104,12 @@ static ssize_t tcp_read(esp_tls_t *tls, char *data, size_t datalen)
 
 static ssize_t tcp_write(esp_tls_t *tls, const char *data, size_t datalen)
 {
-#if CONFIG_ESP_TLS_USING_LWGSM
+#if CONFIG_ESP_TLS_DUAL_STACK
+    if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+        return esp_lwgsm_send(tls->sockfd, data, datalen, 0);
+    }
+    return send(tls->sockfd, data, datalen, 0);
+#elif CONFIG_ESP_TLS_USING_LWGSM
     return esp_lwgsm_send(tls->sockfd, data, datalen, 0);
 #else
     return send(tls->sockfd, data, datalen, 0);
@@ -120,7 +128,19 @@ int esp_tls_conn_destroy(esp_tls_t *tls)
 {
     if (tls != NULL) {
         int ret = 0;
-#if CONFIG_ESP_TLS_USING_LWGSM
+#if CONFIG_ESP_TLS_DUAL_STACK
+        if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+            if (tls->sockfd >= 0) {
+                ret = esp_lwgsm_close(tls->sockfd);
+            }
+            _esp_tls_conn_delete(tls);
+        } else {
+            _esp_tls_conn_delete(tls);
+            if (tls->sockfd >= 0) {
+                ret = close(tls->sockfd);
+            }
+        }
+#elif CONFIG_ESP_TLS_USING_LWGSM
         if (tls->sockfd >= 0) {
             ret = esp_lwgsm_close(tls->sockfd);
         }
@@ -298,13 +318,24 @@ static inline esp_err_t tcp_connect(const char *host, int hostlen, int port, con
     int fd;
     esp_err_t ret;
 
-#if CONFIG_ESP_TLS_USING_LWGSM
+#if CONFIG_ESP_TLS_DUAL_STACK
+    /* Runtime transport selection */
+    if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+        ret = esp_lwgsm_connect(&fd, host, port, cfg->non_block ? 0 : 1);
+        esp_lwgsm_set_recv_timeout(fd, cfg->timeout_ms);
+        *sockfd = fd;
+        return ret;
+    }
+    /* Fall through to WiFi/LwIP path */
+#elif CONFIG_ESP_TLS_USING_LWGSM
     ret = esp_lwgsm_connect(&fd, host, port, cfg->non_block ? 0 : 1);
     esp_lwgsm_set_recv_timeout(fd, cfg->timeout_ms);
     *sockfd = fd;
 
     return ret;
-#else
+#endif
+
+#if CONFIG_ESP_TLS_USING_LWIP || CONFIG_ESP_TLS_DUAL_STACK
     ret = esp_tls_hostname_to_fd(host, hostlen, port, &address, &fd);
     if (ret != ESP_OK) {
         ESP_INT_EVENT_TRACKER_CAPTURE(error_handle, ESP_TLS_ERR_TYPE_SYSTEM, errno);
@@ -387,7 +418,7 @@ static inline esp_err_t tcp_connect(const char *host, int hostlen, int port, con
 err:
     close(fd);
     return ret;
-#endif /* CONFIG_ESP_TLS_USING_LWGSM */
+#endif /* CONFIG_ESP_TLS_USING_LWIP || CONFIG_ESP_TLS_DUAL_STACK */
 }
 
 static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, const esp_tls_cfg_t *cfg, esp_tls_t *tls)
@@ -426,11 +457,34 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
         case ESP_TLS_CONNECTING:
             if (cfg && cfg->non_block) {
                 ESP_LOGD(TAG, "connecting...");
-    #if CONFIG_ESP_TLS_USING_LWIP
-                struct timeval tv;
-                ms_to_timeval(cfg->timeout_ms, &tv);
-    #endif
-    #if CONFIG_ESP_TLS_USING_LWGSM
+    #if CONFIG_ESP_TLS_DUAL_STACK
+                /* Runtime transport selection for non-blocking connect check */
+                if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+                    if(!esp_lwgsm_is_connected(tls->sockfd, cfg->timeout_ms)){
+                        ESP_LOGD(TAG, "esp_lwgsm_is_connected() timed out");
+                        return 0;
+                    }
+                } else {
+                    struct timeval tv;
+                    ms_to_timeval(cfg->timeout_ms, &tv);
+                    if (select(tls->sockfd + 1, &tls->rset, &tls->wset, NULL,
+                            cfg->timeout_ms>0 ? &tv : NULL) == 0) {
+                        ESP_LOGD(TAG, "select() timed out");
+                        return 0;
+                    }
+                    if (FD_ISSET(tls->sockfd, &tls->rset) || FD_ISSET(tls->sockfd, &tls->wset)) {
+                        int error;
+                        socklen_t len = sizeof(error);
+                        if (getsockopt(tls->sockfd, SOL_SOCKET, SO_ERROR, &error, &len) < 0) {
+                            ESP_LOGD(TAG, "Non blocking connect failed");
+                            ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_SYSTEM, errno);
+                            ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_ESP, ESP_ERR_ESP_TLS_SOCKET_SETOPT_FAILED);
+                            tls->conn_state = ESP_TLS_FAIL;
+                            return -1;
+                        }
+                    }
+                }
+    #elif CONFIG_ESP_TLS_USING_LWGSM
                 /* In case of non-blocking I/O, we use the esp_lwgsm_is_connected() API to check whether
                 connection has been established or not*/
                 if(!esp_lwgsm_is_connected(tls->sockfd, cfg->timeout_ms)){
@@ -438,6 +492,10 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
                     return 0;
                 }
     #else
+    #if CONFIG_ESP_TLS_USING_LWIP
+                struct timeval tv;
+                ms_to_timeval(cfg->timeout_ms, &tv);
+    #endif
                 /* In case of non-blocking I/O, we use the select() API to check whether
                 connection has been established or not*/
                 if (select(tls->sockfd + 1, &tls->rset, &tls->wset, NULL,
