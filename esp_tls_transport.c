@@ -40,21 +40,11 @@ esp_err_t esp_tls_transport_init(void)
 
     /* Set active transport based on NVS value */
     if (conn_method == AWS_PROV_CONN_METHOD_WIFI) {
-#if CONFIG_ESP_TLS_LWIP_SUPPORT
         s_active_transport = ESP_TLS_TRANSPORT_WIFI;
         ESP_LOGI(TAG, "Transport initialized: WiFi (LwIP)");
-#else
-        ESP_LOGW(TAG, "WiFi requested but not supported in this build, using GSM");
-        s_active_transport = ESP_TLS_TRANSPORT_GSM;
-#endif
     } else {
-#if CONFIG_ESP_TLS_LWGSM_SUPPORT
         s_active_transport = ESP_TLS_TRANSPORT_GSM;
         ESP_LOGI(TAG, "Transport initialized: GSM (LwGSM)");
-#else
-        ESP_LOGW(TAG, "GSM requested but not supported in this build, using WiFi");
-        s_active_transport = ESP_TLS_TRANSPORT_WIFI;
-#endif
     }
 
     s_initialized = true;

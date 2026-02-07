@@ -546,6 +546,21 @@ ssize_t esp_tls_get_bytes_avail(esp_tls_t *tls);
 esp_err_t esp_tls_get_conn_sockfd(esp_tls_t *tls, int *sockfd);
 
 /**
+ * @brief      Set the receive timeout on the TLS connection's underlying socket
+ *
+ * Uses the appropriate mechanism depending on the active transport
+ * (setsockopt for WiFi/LwIP, lwgsm API for GSM).
+ *
+ * @param[in]  tls         pointer to esp-tls as esp-tls handle.
+ * @param[in]  timeout_ms  receive timeout in milliseconds.
+ *
+ * @return     - ESP_OK on success
+ *             - ESP_ERR_INVALID_ARG if tls is NULL or socket is invalid
+ *             - ESP_FAIL if setting the timeout failed
+ */
+esp_err_t esp_tls_set_recv_timeout(esp_tls_t *tls, int timeout_ms);
+
+/**
  * @brief      Create a global CA store, initially empty.
  *
  * This function should be called if the application wants to use the same CA store for multiple connections.

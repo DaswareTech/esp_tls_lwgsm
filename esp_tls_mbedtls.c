@@ -9,9 +9,7 @@
 #include <unistd.h>
 
 #include <sys/types.h>
-#if CONFIG_ESP_TLS_USING_LWIP
 #include <sys/socket.h>
-#endif
 #include <netdb.h>
 
 #include <http_parser.h>
@@ -20,10 +18,7 @@
 #include <errno.h>
 #include "esp_log.h"
 #include "esp_tls_transport.h"
-
-#if CONFIG_ESP_TLS_USING_LWGSM
 #include "esp_lwgsm.h"
-#endif
 
 #ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
 #include "esp_crt_bundle.h"
@@ -124,18 +119,12 @@ esp_err_t esp_create_mbedtls_handle(const char *hostname, size_t hostlen, const 
         esp_ret = ESP_ERR_MBEDTLS_SSL_SETUP_FAILED;
         goto exit;
     }
-#if CONFIG_ESP_TLS_DUAL_STACK
     /* Runtime BIO callback selection based on active transport */
     if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
         mbedtls_ssl_set_bio(&tls->ssl, &tls->server_fd, esp_lwgsm_mbedtls_send, esp_lwgsm_mbedtls_recv, NULL);
     } else {
         mbedtls_ssl_set_bio(&tls->ssl, &tls->server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
     }
-#elif CONFIG_ESP_TLS_USING_LWIP
-    mbedtls_ssl_set_bio(&tls->ssl, &tls->server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
-#else
-    mbedtls_ssl_set_bio(&tls->ssl, &tls->server_fd, esp_lwgsm_mbedtls_send, esp_lwgsm_mbedtls_recv, NULL);
-#endif
 
     return ESP_OK;
 

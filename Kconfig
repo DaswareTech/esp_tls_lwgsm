@@ -1,35 +1,18 @@
 menu "ESP-TLS-LWGSM"
-    config ESP_TLS_LWGSM_SUPPORT
-        bool "Enable LwGSM (GSM) support"
-        default y
-        help
-            Enable support for GSM connectivity using the LWGSM stack.
-            When both GSM and WiFi are enabled, the connectivity mode can
-            be selected at runtime via NVS configuration.
-
-    config ESP_TLS_LWIP_SUPPORT
-        bool "Enable LwIP (WiFi) support"
-        default y
-        help
-            Enable support for WiFi connectivity using the LWIP stack.
-            When both GSM and WiFi are enabled, the connectivity mode can
-            be selected at runtime via NVS configuration.
-
     config ESP_TLS_DUAL_STACK
         bool
-        default y if ESP_TLS_LWGSM_SUPPORT && ESP_TLS_LWIP_SUPPORT
+        default y
         help
-            Automatically enabled when both GSM and WiFi support are enabled.
-            This enables runtime selection of the connectivity mode.
+            Both GSM and WiFi stacks are always enabled.
+            The connectivity mode is selected at runtime via NVS configuration.
 
-    # Legacy compatibility - these are derived from the new config options
     config ESP_TLS_USING_LWGSM
         bool
-        default y if ESP_TLS_LWGSM_SUPPORT
+        default y
 
     config ESP_TLS_USING_LWIP
         bool
-        default y if ESP_TLS_LWIP_SUPPORT
+        default y
     choice ESP_TLS_LIBRARY_CHOOSE
         prompt "Choose SSL/TLS library for ESP-TLS (See help for more Info)"
         default ESP_TLS_USING_MBEDTLS
