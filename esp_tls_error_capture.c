@@ -37,11 +37,17 @@ esp_tls_error_handle_t esp_tls_internal_event_tracker_create(void)
     // `esp_tls_last_error` defined at interface level
     struct esp_tls_error_storage* storage =
             calloc(1, sizeof(struct esp_tls_error_storage));
+    if (storage == NULL) {
+        return NULL;
+    }
     return &storage->parent;
 }
 
 void esp_tls_internal_event_tracker_destroy(esp_tls_error_handle_t h)
 {
+    if (h == NULL) {
+        return;
+    }
     esp_tls_error_storage_t * storage = __containerof(h, esp_tls_error_storage_t, parent);
     free(storage);
 }
