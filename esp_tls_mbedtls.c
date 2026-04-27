@@ -822,6 +822,17 @@ mbedtls_x509_crt *esp_mbedtls_get_global_ca_store(void)
     return global_cacert;
 }
 
+/* Release the process-wide global CA store.
+ *
+ * IMPORTANT — caller contract: this MUST NOT be called while any
+ * mbedtls SSL session that selected use_global_ca_store=true is still
+ * active. set_global_ca_store() in this file points the per-session
+ * mbedtls_ssl_conf at `global_cacert`; freeing the cert structure
+ * underneath a live session leaves dangling pointers in
+ * mbedtls_ssl_context and the next handshake or read crashes inside
+ * mbedtls_x509_crt_verify_with_profile. There is no refcount or
+ * active-session guard here yet — coordinate teardown at the caller
+ * (typically: stop all TLS-using subsystems, then call this). */
 void esp_mbedtls_free_global_ca_store(void)
 {
     if (global_cacert) {

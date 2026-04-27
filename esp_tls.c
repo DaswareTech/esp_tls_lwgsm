@@ -287,8 +287,15 @@ static inline esp_err_t tcp_connect(const char *host, int hostlen, int port, con
 
     /* Runtime transport selection */
     if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
-        ret = esp_lwgsm_connect(&fd, host, port, cfg->non_block ? 0 : 1);
-        esp_lwgsm_set_recv_timeout(fd, cfg->timeout_ms);
+        /* NULL-guard cfg: callers like esp_tls_plain_tcp_connect can pass
+         * NULL when no TLS-side options are needed. Pre-fix this path
+         * unconditionally deref'd cfg->non_block / cfg->timeout_ms.
+         * Defaults: blocking connect, no recv timeout (0 = block until
+         * data; lwgsm treats 0 as "use the netconn default"). */
+        const uint8_t block = (cfg != NULL && cfg->non_block) ? 0 : 1;
+        const uint32_t recv_timeout = (cfg != NULL) ? cfg->timeout_ms : 0;
+        ret = esp_lwgsm_connect(&fd, host, port, block);
+        esp_lwgsm_set_recv_timeout(fd, recv_timeout);
         *sockfd = fd;
         return ret;
     }
@@ -446,6 +453,20 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
             if (esp_ret != ESP_OK) {
                 ESP_LOGE(TAG, "create_ssl_handle failed");
                 ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_ESP, esp_ret);
+                /* Close the freshly-established TCP/GSM socket before
+                 * returning -1. The caller's esp_tls_conn_delete path
+                 * will also close, but doing it here avoids a leaked
+                 * fd if the caller doesn't reach that path. The fd is
+                 * set to -1 so esp_tls_conn_destroy's second close is
+                 * a no-op (it gates on sockfd >= 0). */
+                if (tls->sockfd >= 0) {
+                    if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+                        (void)esp_lwgsm_close(tls->sockfd);
+                    } else {
+                        close(tls->sockfd);
+                    }
+                    tls->sockfd = -1;
+                }
                 tls->conn_state = ESP_TLS_FAIL;
                 return -1;
             }
@@ -529,6 +550,23 @@ int esp_tls_conn_new_sync(const char *hostname, int hostlen, int port, const esp
             if (expired >= timeout_ticks) {
                 ESP_LOGW(TAG, "Failed to open new connection in specified timeout (%d)", cfg->timeout_ms);
                 ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_ESP, ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT);
+                /* Mark FAIL and close any partial socket so the caller's
+                 * subsequent esp_tls_conn_destroy / _delete cannot
+                 * reuse a half-open fd. Pre-fix the timeout path
+                 * returned 0 with the partial socket still open and
+                 * conn_state still in CONNECTING; on retry a new fd
+                 * was allocated and the old one leaked. The caller
+                 * sees the same return-0 contract; the delta is the
+                 * cleanup before that return. */
+                tls->conn_state = ESP_TLS_FAIL;
+                if (tls->sockfd >= 0) {
+                    if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+                        (void)esp_lwgsm_close(tls->sockfd);
+                    } else {
+                        close(tls->sockfd);
+                    }
+                    tls->sockfd = -1;
+                }
                 return 0;
             }
         }
