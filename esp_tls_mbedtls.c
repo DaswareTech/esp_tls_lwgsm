@@ -261,8 +261,16 @@ void esp_mbedtls_conn_delete(esp_tls_t *tls)
     if (tls != NULL) {
         esp_mbedtls_cleanup(tls);
         if (tls->is_tls) {
-            mbedtls_net_free(&tls->server_fd);
-            tls->sockfd = tls->server_fd.fd;
+            if (esp_tls_get_active_transport() == ESP_TLS_TRANSPORT_GSM) {
+                /* GSM sockfd is an LwGSM slot index (0..5), not a POSIX/lwIP fd.
+                 * Never pass it to mbedtls_net_free() (which calls shutdown/close
+                 * on 0..5 and can close stdin/stdout/stderr); esp_lwgsm_close() owns it. */
+                tls->server_fd.fd = -1;
+                tls->sockfd = -1;
+            } else {
+                mbedtls_net_free(&tls->server_fd);
+                tls->sockfd = tls->server_fd.fd;
+            }
         }
     }
 }

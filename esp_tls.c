@@ -466,6 +466,7 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
                         close(tls->sockfd);
                     }
                     tls->sockfd = -1;
+                    tls->server_fd.fd = -1;
                 }
                 tls->conn_state = ESP_TLS_FAIL;
                 return -1;
@@ -566,6 +567,7 @@ int esp_tls_conn_new_sync(const char *hostname, int hostlen, int port, const esp
                         close(tls->sockfd);
                     }
                     tls->sockfd = -1;
+                    tls->server_fd.fd = -1;
                 }
                 return 0;
             }
